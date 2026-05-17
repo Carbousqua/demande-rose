@@ -1,5 +1,8 @@
 import 'dart:math';
+import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:confetti/confetti.dart';
 
 void main() {
   runApp(const MyApp());
@@ -99,6 +102,7 @@ class LovePage extends StatefulWidget {
 class _LovePageState extends State<LovePage>
     with TickerProviderStateMixin {
   final Random _rng = Random();
+  final AudioPlayer _audioPlayer = AudioPlayer();
 
   // — Étoiles
   late AnimationController _starCtrl;
@@ -114,9 +118,23 @@ class _LovePageState extends State<LovePage>
   // — Bouton "Non"
   double? _noTop;
   double? _noLeft;
+  int _noCount = 0;
+  static const List<String> _noPhrases = [
+    'Non 😅',
+    'Tu es sûre ?',
+    'Vraiment ?',
+    'Réfléchis bien...',
+    'Mauvais bouton ! 😜',
+    'Oups ! encore raté',
+    'Allez, dis oui...',
+    'Regarde à gauche !',
+    'Non ? Sérieusement ?',
+    'Même pas en rêve !',
+  ];
 
   // — État accepté
   bool _accepted = false;
+  late ConfettiController _confettiCtrl;
 
   // — Animations de fondu des éléments de la carte
   late List<AnimationController> _fadeCtrlList;
@@ -143,6 +161,9 @@ class _LovePageState extends State<LovePage>
   @override
   void initState() {
     super.initState();
+
+    _audioPlayer.setReleaseMode(ReleaseMode.loop);
+    _startMusic();
 
     // ── Étoiles
     _starCtrl = AnimationController(
@@ -202,6 +223,26 @@ class _LovePageState extends State<LovePage>
       ..repeat(reverse: true);
     _pulseAnim = Tween<double>(begin: 1.0, end: 1.3).animate(
         CurvedAnimation(parent: _pulseCtrl, curve: Curves.easeInOut));
+
+    // ── Confetti
+    _confettiCtrl = ConfettiController(duration: const Duration(seconds: 10));
+  }
+
+  Future<void> _startMusic() async {
+    try {
+      await _audioPlayer.setSource(AssetSource('music/love_song.mp3'));
+      await _audioPlayer.setVolume(0.1); // Volume très doux (10%)
+      await _audioPlayer.resume();
+    } catch (e) {
+      debugPrint("Autoplay blocked: $e");
+    }
+  }
+
+  void _resumeIfNecessary() {
+    // On ne relance que si ce n'est pas déjà en train de jouer
+    if (_audioPlayer.state != PlayerState.playing) {
+      _audioPlayer.resume();
+    }
   }
 
   DateTime _lastStarTick = DateTime.now();
@@ -247,6 +288,7 @@ class _LovePageState extends State<LovePage>
   }
 
   void _moveNoButton() {
+    _resumeIfNecessary();
     final size = _screenSize;
     const bw = 110.0;
     const bh = 50.0;
@@ -262,10 +304,12 @@ class _LovePageState extends State<LovePage>
     setState(() {
       _noLeft = nx;
       _noTop  = ny;
+      _noCount++;
     });
   }
 
   Future<void> _acceptLove() async {
+    _resumeIfNecessary();
     // Slide-out
     _transCtrl.reset();
     _transScale   = Tween<double>(begin: 1.0, end: 0.9)
@@ -276,6 +320,7 @@ class _LovePageState extends State<LovePage>
         duration: const Duration(milliseconds: 450));
 
     setState(() => _accepted = true);
+    _confettiCtrl.play();
 
     // Slide-in avec élasticité
     _transCtrl.reset();
@@ -302,6 +347,8 @@ class _LovePageState extends State<LovePage>
 
   @override
   void dispose() {
+    _audioPlayer.dispose();
+    _confettiCtrl.dispose();
     _starCtrl.dispose();
     _petalCtrl.dispose();
     for (final c in _fadeCtrlList) c.dispose();
@@ -360,6 +407,18 @@ class _LovePageState extends State<LovePage>
           // Bouton "Non" flottant
           if (!_accepted && _noTop != null && _noLeft != null)
             _buildNoButton(),
+
+          // Confetti
+          Align(
+            alignment: Alignment.topCenter,
+            child: ConfettiWidget(
+              confettiController: _confettiCtrl,
+              blastDirectionality: BlastDirectionality.explosive,
+              shouldLoop: false,
+              colors: const [kRose, kRoseLight, Colors.white, kGold],
+              createParticlePath: _drawHeart, // Forme de cœur
+            ),
+          ),
         ],
       ),
     );
@@ -395,37 +454,43 @@ class _LovePageState extends State<LovePage>
   );
 
   // ── Bouton "Non"
-  Widget _buildNoButton() => AnimatedPositioned(
-    duration: const Duration(milliseconds: 180),
-    curve: Curves.elasticOut,
-    top:  _noTop!,
-    left: _noLeft!,
-    child: GestureDetector(
-      onTap:        _moveNoButton,
-      onPanStart:   (_) => _moveNoButton(),
-      child: MouseRegion(
-        onEnter: (_) => _moveNoButton(),
-        child: Container(
-          padding: const EdgeInsets.symmetric(
-              horizontal: 22, vertical: 12),
-          decoration: BoxDecoration(
-            color:  Colors.white.withOpacity(0.07),
-            border: Border.all(
-                color: Colors.white.withOpacity(0.15), width: 1),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: const Text(
-            'Non 😅',
-            style: TextStyle(
-              fontFamily: 'serif',
-              color: kTextMuted,
-              fontSize: 16,
+  Widget _buildNoButton() {
+    final text = _noPhrases[_noCount % _noPhrases.length];
+    final scale = pow(0.85, _noCount).toDouble().clamp(0.4, 1.0);
+
+    return AnimatedPositioned(
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.elasticOut,
+      top: _noTop!,
+      left: _noLeft!,
+      child: Transform.scale(
+        scale: scale,
+        child: GestureDetector(
+          onTap: _moveNoButton,
+          onPanStart: (_) => _moveNoButton(),
+          child: MouseRegion(
+            onEnter: (_) => _moveNoButton(),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.07),
+                border: Border.all(color: Colors.white.withOpacity(0.15), width: 1),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                text,
+                style: const TextStyle(
+                  fontFamily: 'serif',
+                  color: kTextMuted,
+                  fontSize: 16,
+                ),
+              ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   // ── Carte question
   Widget _buildQuestionCard() {
@@ -520,8 +585,13 @@ class _LovePageState extends State<LovePage>
           const SizedBox(height: 30),
 
           // Bouton OUI
-          _Fade(animation: _fadeAnimList[4],
-              child: _YesButton(onTap: _acceptLove)),
+          _Fade(
+            animation: _fadeAnimList[4],
+            child: Transform.scale(
+              scale: (1.0 + (_noCount * 0.12)).clamp(1.0, 2.5),
+              child: _YesButton(onTap: _acceptLove),
+            ),
+          ),
         ],
       ),
     );
@@ -601,12 +671,8 @@ class _RoseCard extends StatelessWidget {
     return Container(
       width: double.infinity,
       constraints: const BoxConstraints(maxWidth: 390),
-      padding: const EdgeInsets.fromLTRB(28, 36, 28, 32),
       decoration: BoxDecoration(
-        color: const Color(0xFF2D1325).withOpacity(0.6),
         borderRadius: BorderRadius.circular(28),
-        border: Border.all(
-            color: kRose.withOpacity(0.25), width: 1),
         boxShadow: [
           BoxShadow(
             color: kRose.withOpacity(glowStrong ? 0.35 : 0.12),
@@ -615,27 +681,44 @@ class _RoseCard extends StatelessWidget {
           ),
         ],
       ),
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          // Ornement coin haut-gauche
-          Positioned(
-            top: 0, left: 0,
-            child: CustomPaint(
-              size: const Size(60, 60),
-              painter: _CornerPainter(topLeft: true),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(28),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(28, 36, 28, 32),
+            decoration: BoxDecoration(
+              color: const Color(0xFF2D1325).withOpacity(0.4),
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(
+                  color: Colors.white.withOpacity(0.15), width: 1.2),
+            ),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                // Ornement coin haut-gauche
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  child: CustomPaint(
+                    size: const Size(60, 60),
+                    painter: _CornerPainter(topLeft: true),
+                  ),
+                ),
+                // Ornement coin bas-droit
+                Positioned(
+                  bottom: 0,
+                  right: 0,
+                  child: CustomPaint(
+                    size: const Size(60, 60),
+                    painter: _CornerPainter(topLeft: false),
+                  ),
+                ),
+                child,
+              ],
             ),
           ),
-          // Ornement coin bas-droit
-          Positioned(
-            bottom: 0, right: 0,
-            child: CustomPaint(
-              size: const Size(60, 60),
-              painter: _CornerPainter(topLeft: false),
-            ),
-          ),
-          child,
-        ],
+        ),
       ),
     );
   }
@@ -997,4 +1080,19 @@ class _StarfieldPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_StarfieldPainter old) => true;
+}
+
+/// Dessine un chemin en forme de cœur pour les confettis
+Path _drawHeart(Size size) {
+  double width = size.width;
+  double height = size.height;
+  Path path = Path();
+
+  path.moveTo(0.5 * width, height * 0.35);
+  path.cubicTo(0.2 * width, height * 0.1, -0.25 * width, height * 0.6,
+      0.5 * width, height * 0.9);
+  path.cubicTo(1.25 * width, height * 0.6, 0.8 * width, height * 0.1,
+      0.5 * width, height * 0.35);
+  path.close();
+  return path;
 }
